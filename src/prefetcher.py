@@ -2,23 +2,51 @@
 import torch
 
 
-class CudaPrefetcher:
-    """TODO(A5.2): wrap a DataLoader that yields pinned CPU tensors.
 
-    While the model computes on batch i, batch i+1 is copied to the GPU on a
-    separate torch.cuda.Stream. The wrapper must:
-      - __init__(loader, device): store both and create the side stream
-      - __len__: the length of the wrapped loader
-      - __iter__: yield tuples of device tensors, one per batch of the loader
-    Details to get right:
-      - issue the copies inside `with torch.cuda.stream(self.stream)` using
-        non_blocking=True (this only overlaps when the source is pinned memory)
-      - before handing a batch to the caller, make the current stream wait for
-        the side stream (current_stream.wait_stream)
-      - tell the allocator the tensors are used on the current stream
-        (tensor.record_stream), otherwise memory can be reused too early
-    Measure with benchmarks/profile_gpu.py whether the copy really overlaps.
-    """
+class CudaPrefetcher:
+    """Overlap host-to-device copies with GPU computation."""
 
     def __init__(self, loader, device):
-        raise NotImplementedError("TODO(A5.2): CudaPrefetcher")
+        self.loader = loader
+        self.device = torch.device(device)
+
+        if self.device.type != "cuda":
+            raise ValueError("CudaPrefetcher requires a CUDA device.")
+
+        self.stream = torch.cuda.Stream(device=self.device)
+
+    def __len__(self):
+        return len(self.loader)
+
+    def __iter__(self):
+        loader_iter = iter(self.loader)
+        current_stream = torch.cuda.current_stream(self.device)
+
+        def preload():
+            try:
+                batch = next(loader_iter)
+            except StopIteration:
+                return None
+
+            with torch.cuda.stream(self.stream):
+                return tuple(
+                    tensor.to(self.device, non_blocking=True)
+                    for tensor in batch
+                )
+
+        next_batch = preload()
+
+        while next_batch is not None:
+            # Wait until the prefetched batch is ready.
+            current_stream.wait_stream(self.stream)
+
+            batch = next_batch
+
+            # Protect tensors from being reused before computation finishes.
+            for tensor in batch:
+                tensor.record_stream(current_stream)
+
+            # Start copying the next batch while the current one is processed.
+            next_batch = preload()
+
+            yield batch

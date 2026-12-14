@@ -10,71 +10,227 @@ import torch.nn.functional as F
 
 
 def circular_crop_gpu(t):
-    """TODO(A4.1): zero everything outside the fundus circle.
+    """Zero everything outside the fundus circle.
 
-    t: (N,3,H,W) float tensor. Build the circular mask ONCE for the batch with
-    torch.arange + meshgrid (same centre and radius as preprocess_cpu.circular_crop:
-    centre (H//2, W//2), radius max(min(H,W)//2 - 2, 1)) and multiply.
-    Return a tensor of the same shape.
+    t: (N,3,H,W) float tensor.
     """
-    raise NotImplementedError("TODO(A4.1): circular_crop_gpu")
+    _, _, h, w = t.shape
+
+    # Same centre and radius as the CPU implementation
+    center_y = h // 2
+    center_x = w // 2
+    radius = max(min(h, w) // 2 - 2, 1)
+
+    # Create coordinates directly on the GPU
+    y = torch.arange(h, device=t.device)
+    x = torch.arange(w, device=t.device)
+
+    yy, xx = torch.meshgrid(y, x, indexing="ij")
+
+    # Create circular mask
+    mask = (
+        (yy - center_y) ** 2 +
+        (xx - center_x) ** 2
+    ) <= radius ** 2
+
+    # Shape: (1, 1, H, W), broadcast over batch and channels
+    mask = mask.unsqueeze(0).unsqueeze(0)
+
+    return t * mask.to(dtype=t.dtype)
 
 
 def normalize_gpu(t):
-    """TODO(A4.2): subtract the ImageNet mean and divide by the std (see MEAN/STD in
-    preprocess_cpu.py), broadcast over (N,3,H,W). Create the constants on t.device
-    with t.dtype; think about whether to cache them instead of rebuilding every call.
-    """
-    raise NotImplementedError("TODO(A4.2): normalize_gpu")
+    """Apply ImageNet normalization to a GPU batch."""
+
+    mean = torch.tensor(
+        [0.485, 0.456, 0.406],
+        device=t.device,
+        dtype=t.dtype
+    ).view(1, 3, 1, 1)
+
+    std = torch.tensor(
+        [0.229, 0.224, 0.225],
+        device=t.device,
+        dtype=t.dtype
+    ).view(1, 3, 1, 1)
+
+    return (t - mean) / std
 
 
 def clahe_gpu(t, clip=2.0, grid=8):
-    """TODO(A4.3): batched tiled CLAHE on luminance, pure torch.
+    """Batched CLAHE-like luminance equalization using PyTorch."""
 
-    t: (N,3,H,W) float in [0,1]. Returns the same shape and range.
-    Outline (no Python loop over tiles or images):
-      1. luminance = t.mean(1) * 255                      -> (N,H,W)
-      2. cut into grid x grid tiles                        -> (N*grid*grid, tile_pixels)
-      3. one histogram per tile with scatter_add_ (256 bins)
-      4. clip each histogram at clip * tile_pixels / 256 and redistribute the excess evenly
-      5. cumulative sum -> normalised mapping table per tile
-      6. bilinear interpolation between tile mappings (F.interpolate on the tables),
-         then look up every pixel with gather
-      7. scale the RGB channels by (equalised + 1) / (original + 1)
-    If H or W is not divisible by grid, pass the leftover pixels through unchanged.
-    The CPU reference (OpenCV, LAB L channel) is not bit-exact with this version;
-    the test only requires the luminance correlation to exceed 0.95.
-    """
-    raise NotImplementedError("TODO(A4.3): clahe_gpu")
+    n, c, h, w = t.shape
+    tile_h = h // grid
+    tile_w = w // grid
+
+    # Preserve the image if tiles cannot be formed
+    if tile_h == 0 or tile_w == 0:
+        return t
+
+    # Only process the area covered by complete tiles
+    usable_h = tile_h * grid
+    usable_w = tile_w * grid
+
+    region = t[:, :, :usable_h, :usable_w]
+    luminance = region.mean(dim=1, keepdim=True)
+
+    # Convert luminance to integer histogram bins
+    pixels = (luminance[:, 0] * 255).long().clamp(0, 255)
+
+    # Extract all tiles at once: (N, grid*grid, tile_pixels)
+    tiles = pixels.unfold(1, tile_h, tile_h).unfold(2, tile_w, tile_w)
+    tiles = tiles.contiguous().view(n, grid * grid, tile_h * tile_w)
+
+    # One histogram per tile
+    hist = torch.zeros(
+        n, grid * grid, 256,
+        device=t.device,
+        dtype=torch.float32
+    )
+
+    hist.scatter_add_(
+        2,
+        tiles,
+        torch.ones_like(tiles, dtype=torch.float32)
+    )
+
+    # Clip histogram
+    tile_pixels = tile_h * tile_w
+    clip_limit = max(int(clip * tile_pixels / 256), 1)
+
+    excess = (hist - clip_limit).clamp(min=0).sum(dim=2, keepdim=True)
+    hist = hist.clamp(max=clip_limit)
+
+    # Redistribute excess uniformly
+    hist = hist + excess / 256.0
+
+    # Cumulative distribution -> mapping table
+    cdf = hist.cumsum(dim=2)
+    cdf_min = cdf[:, :, :1]
+    denominator = (cdf[:, :, -1:] - cdf_min).clamp(min=1)
+
+    lut = ((cdf - cdf_min) / denominator * 255).clamp(0, 255)
+
+    # Reshape LUTs into a grid of tiles
+    lut = lut.view(n, grid, grid, 256)
+    lut = lut.permute(0, 3, 1, 2)
+
+    # Interpolate LUTs spatially
+    lut = F.interpolate(
+        lut,
+        size=(usable_h, usable_w),
+        mode="bilinear",
+        align_corners=False
+    )
+
+    # Restore LUT layout
+    lut = lut.permute(0, 2, 3, 1)
+
+    # Look up each original pixel's equalized luminance
+    indices = pixels.unsqueeze(-1)
+    equalized = torch.gather(lut, 3, indices).squeeze(-1) / 255.0
+
+    # Scale RGB channels according to luminance change
+    ratio = (equalized + 1e-6) / (luminance[:, 0] + 1e-6)
+    enhanced = region * ratio.unsqueeze(1)
+    enhanced = enhanced.clamp(0, 1)
+
+    # Keep leftover pixels unchanged
+    output = t.clone()
+    output[:, :, :usable_h, :usable_w] = enhanced
+
+    return output
 
 
 def augment_gpu(t):
-    """TODO(A4.4): batched random horizontal flip + rotation in [-10, 10] degrees.
+    """Batched random horizontal flip and rotation on GPU."""
 
-    One random flip decision and one random angle PER IMAGE, drawn on the GPU.
-    Hint: torch.where for the flip; build a (N,2,3) rotation matrix and use
-    F.affine_grid + F.grid_sample(padding_mode="reflection").
-    Only training batches are augmented.
-    """
-    raise NotImplementedError("TODO(A4.4): augment_gpu")
+    n, c, h, w = t.shape
+    device = t.device
+    dtype = t.dtype
+
+    # One random flip decision per image
+    flip = torch.rand(n, device=device) < 0.5
+    x = torch.where(
+        flip.view(n, 1, 1, 1),
+        torch.flip(t, dims=[3]),
+        t
+    )
+
+    # One random rotation angle per image, in [-10, 10] degrees
+    angles = (torch.rand(n, device=device) * 20.0 - 10.0)
+    angles = angles * (torch.pi / 180.0)
+
+    cos_a = torch.cos(angles)
+    sin_a = torch.sin(angles)
+
+    theta = torch.zeros(n, 2, 3, device=device, dtype=dtype)
+    theta[:, 0, 0] = cos_a
+    theta[:, 0, 1] = -sin_a
+    theta[:, 1, 0] = sin_a
+    theta[:, 1, 1] = cos_a
+
+    # Generate sampling grid and rotate
+    grid = F.affine_grid(theta, x.size(), align_corners=False)
+
+    return F.grid_sample(
+        x,
+        grid,
+        mode="bilinear",
+        padding_mode="reflection",
+        align_corners=False
+    )
 
 
 def to_float_bchw(x, device):
-    """TODO(A4.5): uint8/float NCHW tensor, or float NHWC numpy batch -> float [0,1]
-    NCHW tensor on `device`.
+    """Convert input batch to float32 BCHW on the target device."""
 
-    Move the data to the device FIRST (non_blocking=True) and convert/scale there,
-    so the host-to-device copy moves 1 byte per value instead of 4.
-    """
-    raise NotImplementedError("TODO(A4.5): to_float_bchw")
+    if isinstance(x, np.ndarray):
+        x = torch.from_numpy(x)
+
+        # NumPy input is NHWC
+        if x.ndim == 4 and x.shape[-1] == 3:
+            x = x.permute(0, 3, 1, 2)
+
+    # Transfer to GPU before conversion/scaling
+    x = x.to(device=device, non_blocking=True)
+
+    if x.dtype == torch.uint8:
+        x = x.float() / 255.0
+    else:
+        x = x.float()
+
+    return x.contiguous()
 
 
 def preprocess_batch_gpu(images, cfg, augment=False, device="cuda"):
-    """TODO(A4.6): the whole GPU preprocessing pipeline for one batch.
+    """Apply the complete preprocessing pipeline on GPU."""
 
-    Same order as the CPU path in preprocess_cpu.preprocess_image, honouring the
-    flags in cfg["preprocess"] (gamma, clahe, circular_crop, normalize):
-        to_float_bchw -> [augment_gpu] -> [gamma] -> [clahe_gpu] -> [circular_crop_gpu] -> [normalize_gpu]
-    Exactly one host-to-device copy; everything after it stays on the GPU.
-    """
-    raise NotImplementedError("TODO(A4.6): preprocess_batch_gpu")
+    p = cfg["preprocess"]
+
+    # Transfer and convert the batch
+    x = to_float_bchw(images, device)
+
+    # Data augmentation (training only)
+    if augment:
+        x = augment_gpu(x)
+
+    # Gamma correction
+    gamma = p.get("gamma", 1.0)
+    if abs(gamma - 1.0) > 1e-6:
+        x = x.clamp(0, 1).pow(gamma)
+
+    # CLAHE
+    if p.get("clahe", False):
+        x = clahe_gpu(x)
+
+    # Circular crop
+    if p.get("circular_crop", False):
+        x = circular_crop_gpu(x)
+
+    # ImageNet normalization
+    if p.get("normalize", False):
+        x = normalize_gpu(x)
+
+    return x

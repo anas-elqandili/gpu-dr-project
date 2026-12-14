@@ -8,25 +8,25 @@ data:
   num_classes: 5
   train_frac: 0.70
   val_frac: 0.15
-  batch_size: 32            # TODO(A6.7): tune (throughput, GPU memory, validation accuracy)
-  num_workers: 2            # TODO(A5.8): tune; find the point where more workers stop helping
-  # prefetch_factor: 2      # TODO(A5.1): batches each worker keeps ready (needs num_workers > 0)
-  # cache_dir: data/cache   # TODO(A3.3): decoded uint8 cache; null disables it
-  # prefetch_gpu: false     # TODO(A5.5): overlap host-to-device copy with compute
+  batch_size: 32
+  num_workers: 2
+  cache_dir: data/cache
+  prefetch_gpu: true
+  prefetch_factor: 2   # TODO(A5.5): overlap host-to-device copy with compute
 preprocess:
   clahe: true
   circular_crop: true
   normalize: true
   gamma: 1.0
-  # gpu: false              # TODO(A5.3): batched preprocessing on the GPU
-  # augment: false          # train-only flip + rotation (CPU path and GPU path both exist)
+  gpu: true              # TODO(A5.3): batched preprocessing on the GPU
+  augment: true          # train-only flip + rotation (CPU path and GPU path both exist)
 train:
   model: reference_cnn      # TODO(A6.6): compare against a justified alternative
   epochs: 5
   lr: 0.001
   # scheduler: cosine
-  # amp: false              # TODO(A6.1): mixed precision
-  # channels_last: false    # TODO(A6.2): measure, do not assume
-  # compile: false          # TODO(A6.3): torch.compile (needs Triton, i.e. Linux)
+  amp: true              # TODO(A6.1): mixed precision
+  channels_last: true   # TODO(A6.2): measure, do not assume
+  compile: false          # TODO(A6.3): torch.compile (needs Triton, i.e. Linux)
   weight_decay: 0.0
   label_smoothing: 0.0

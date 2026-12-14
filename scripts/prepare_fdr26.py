@@ -72,8 +72,23 @@ def main():
         print("first missing:", missing[:10])
     if unmatched:
         print("first unmatched:", unmatched[:10])
-    if len(found) != len(label):
-        sys.exit("metadata/image mismatch - inspect before continuing")
+    # The official release is missing one image referenced in its metadata.
+    # Allow only this verified missing ID; reject any other mismatch.
+    expected_missing = {"2T2SALA702"}
+
+    if set(missing) != expected_missing:
+        sys.exit(
+            f"Unexpected missing images: {missing}. "
+            "Inspect the dataset before continuing."
+        )
+
+    if unmatched:
+        sys.exit(
+            f"Images without metadata detected: {unmatched[:10]}"
+        )
+
+    print(f"Proceeding with {len(found)} available images.")
+    print(f"Excluded missing image IDs: {missing}")
 
     # cross-check: if the release stores images in grade folders, they must agree
     disagree = [k for k, p in found.items()
@@ -92,7 +107,9 @@ def main():
 
     counts = {c: len(os.listdir(os.path.join(args.out, str(c)))) for c in range(5)}
     info = {"source": "FDR26, Zenodo 10.5281/zenodo.20605487 (CC-BY-4.0)",
-            "images": len(found), "patients": meta.image_id.str[:-2].nunique(),
+            "images": len(found),
+            "patients": len({k[:-2] for k in found}),
+            "excluded_missing_images": missing,
             "class_counts": counts, "folder_grade_disagreements": len(disagree)}
     with open(os.path.join(args.out, "DATASET_INFO.json"), "w") as f:
         json.dump(info, f, indent=2)

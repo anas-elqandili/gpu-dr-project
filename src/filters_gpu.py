@@ -7,27 +7,72 @@ import torch
 import torch.nn.functional as F
 
 
-def gaussian_blur_gpu(t, ksize=5, sigma=1.0):
-    """TODO(A4.7): Gaussian blur of a batch.
 
-    Hint: build the 1D kernel, take the outer product for a 2D kernel, and apply it
-    to all channels with F.conv2d(..., groups=3) after reflect padding
-    (OpenCV's default border is reflect-101, which equals torch "reflect").
-    Even ksize must be bumped to the next odd value like filters_cpu.gaussian_blur.
-    Stretch goal: use two separable 1D passes and measure whether they are faster.
-    """
-    raise NotImplementedError("TODO(A4.7): gaussian_blur_gpu")
+def gaussian_blur_gpu(t, ksize=5, sigma=1.0):
+    """Apply Gaussian blur to a BCHW batch using grouped convolution."""
+
+    # OpenCV convention: kernel size must be odd
+    k = ksize if ksize % 2 == 1 else ksize + 1
+
+    if k < 1:
+        raise ValueError("ksize must be positive")
+
+    if sigma <= 0:
+        raise ValueError("sigma must be positive")
+
+    # Build the 1D Gaussian kernel directly on the GPU
+    coords = torch.arange(
+        k, device=t.device, dtype=t.dtype
+    ) - (k - 1) / 2
+
+    kernel_1d = torch.exp(-(coords ** 2) / (2 * sigma ** 2))
+    kernel_1d = kernel_1d / kernel_1d.sum()
+
+    # Build the 2D Gaussian kernel
+    kernel_2d = torch.outer(kernel_1d, kernel_1d)
+
+    # One kernel per channel: (C, 1, k, k)
+    channels = t.shape[1]
+    weight = kernel_2d.view(1, 1, k, k).expand(
+        channels, 1, k, k
+    ).contiguous()
+
+    # OpenCV BORDER_REFLECT_101 corresponds to PyTorch reflect
+    pad = k // 2
+    x = F.pad(t, (pad, pad, pad, pad), mode="reflect")
+
+    # Process all channels independently
+    return F.conv2d(x, weight, groups=channels)
+
+
 
 
 def median_filter_gpu(t, ksize=5):
-    """TODO(A4.8): median filter of a batch.
+    """Apply median filtering to a BCHW batch using GPU operations."""
 
-    Hint: pad with mode="replicate" (what cv2.medianBlur does), extract all
-    ksize*ksize neighbourhoods with F.unfold, take the median along that axis.
-    F.unfold on (N,3,H,W) returns (N, 3*k*k, L): reshape it to (N,3,k*k,H,W) first.
-    Note the memory cost: ksize^2 times the input size. Report it.
-    """
-    raise NotImplementedError("TODO(A4.8): median_filter_gpu")
+    # OpenCV convention: kernel size must be odd
+    k = ksize if ksize % 2 == 1 else ksize + 1
+
+    if k < 1:
+        raise ValueError("ksize must be positive")
+
+    n, c, h, w = t.shape
+    pad = k // 2
+
+    # OpenCV medianBlur uses replicated borders
+    x = F.pad(t, (pad, pad, pad, pad), mode="replicate")
+
+    # Extract all local neighborhoods
+    patches = F.unfold(x, kernel_size=k)
+
+    # Reshape: (N, C, k*k, H, W)
+    patches = patches.view(n, c, k * k, h, w)
+
+    # Median over each neighborhood
+    result = patches.median(dim=2).values
+
+    return result
+
 
 
 # TODO(A4.11): pick ONE of the filters above and implement a second GPU version with a
@@ -41,10 +86,20 @@ def green_channel_gpu(t):
     raise NotImplementedError("TODO(A4.9): green_channel_gpu")
 
 
-def contrast_stretch_gpu(t):
-    """TODO(A4.10): per-image contrast stretch using the 1st and 99th percentiles
-    of all pixels of that image (same definition as filters_cpu.contrast_stretch).
 
-    Hint: flatten each image and use torch.quantile along dim=1.
-    """
-    raise NotImplementedError("TODO(A4.10): contrast_stretch_gpu")
+def contrast_stretch_gpu(t):
+    """Per-image contrast stretching using the 1st and 99th percentiles."""
+
+    n = t.shape[0]
+
+    # Flatten each image independently
+    flat = t.reshape(n, -1)
+
+    # Compute the 1st and 99th percentiles
+    lo = torch.quantile(flat, 0.01, dim=1).view(n, 1, 1, 1)
+    hi = torch.quantile(flat, 0.99, dim=1).view(n, 1, 1, 1)
+
+    # Normalize and clamp to [0, 1]
+    stretched = (t - lo) / (hi - lo).clamp(min=1e-6)
+
+    return stretched.clamp(0, 1)

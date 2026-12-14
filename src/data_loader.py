@@ -2,6 +2,10 @@
 
 The CPU reference below works as is. Assignments A3 and A5 extend it.
 """
+
+import hashlib
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
 import os, random
 import numpy as np
 from PIL import Image
@@ -68,12 +72,16 @@ class DRDataset(Dataset):
         return len(self.items)
 
     def load(self, idx):
-        """Decode + resize only (the 'loading' stage). Returns HWC uint8."""
-        # TODO(A3.2): if self.cache is not None, return the cached uint8 image
-        #             (np.asarray(self.cache[idx])) instead of decoding from disk.
+        """Decode + resize only. Returns HWC uint8."""
+        if self.cache is not None:
+            return np.asarray(self.cache[idx])
+
         path, _ = self.items[idx]
         with Image.open(path) as im:
-            im = im.convert("RGB").resize(self.image_size, Image.Resampling.BILINEAR)
+            im = im.convert("RGB").resize(
+                self.image_size,
+                Image.Resampling.BILINEAR
+            )
             return np.asarray(im, dtype=np.uint8)
 
     def __getitem__(self, idx):
@@ -114,21 +122,95 @@ def get_preprocess_transform(cfg, augment=False):
 
 
 def build_cache(items, image_size, cache_dir, workers=8):
-    """TODO(A3.1): decode + resize every image ONCE into a uint8 array on disk.
+    """Decode and resize images once into a read-only uint8 memmap."""
 
-    Requirements:
-      - return a read-only np.memmap of shape (len(items), H, W, 3), dtype uint8,
-        where cache[i] equals DRDataset(items, image_size).load(i)
-      - image_size is (W, H) as in the config; the array is (N, H, W, 3)
-      - write to a temporary file and rename it, so an interrupted run never
-        leaves a half-written cache behind (on Windows, delete the memmap object
-        before os.replace: a mapped file cannot be renamed)
-      - the file name must change when the image list or the size changes
-        (hint: hashlib.md5 over the paths), so a stale cache is never reused
-      - fill the array with a thread pool (PIL releases the GIL while decoding)
-    Test: tests/test_data_pipeline.py::test_cache_matches_direct_decode
-    """
-    raise NotImplementedError("TODO(A3.1): build_cache")
+    os.makedirs(cache_dir, exist_ok=True)
+
+    # image_size is (W, H), while the array shape is (N, H, W, 3)
+    width, height = image_size
+    shape = (len(items), height, width, 3)
+
+    # Generate a unique cache filename from the image paths and dimensions
+    hasher = hashlib.md5()
+    for path, _ in items:
+        hasher.update(os.path.abspath(path).encode("utf-8"))
+        hasher.update(b"\0")
+
+    hasher.update(f"{width}x{height}".encode("ascii"))
+    cache_hash = hasher.hexdigest()
+
+    cache_path = os.path.join(cache_dir, f"cache_{cache_hash}.dat")
+
+    # Reuse an existing valid cache
+    expected_size = int(np.prod(shape)) * np.dtype(np.uint8).itemsize
+
+    if os.path.exists(cache_path):
+        if os.path.getsize(cache_path) == expected_size:
+            return np.memmap(
+                cache_path,
+                dtype=np.uint8,
+                mode="r",
+                shape=shape
+            )
+        os.remove(cache_path)
+
+    # Decode and resize one image
+    def decode_image(item):
+        path, _ = item
+        with Image.open(path) as im:
+            im = im.convert("RGB").resize(
+                (width, height),
+                Image.Resampling.BILINEAR
+            )
+            return np.asarray(im, dtype=np.uint8)
+
+    # Create a temporary file in the same directory
+    fd, temp_path = tempfile.mkstemp(
+        prefix="cache_tmp_",
+        suffix=".dat",
+        dir=cache_dir
+    )
+    os.close(fd)
+
+    cache = None
+
+    try:
+        cache = np.memmap(
+            temp_path,
+            dtype=np.uint8,
+            mode="w+",
+            shape=shape
+        )
+
+        # Decode images in parallel while preserving their original order
+        with ThreadPoolExecutor(max_workers=max(1, workers)) as executor:
+            for idx, image in enumerate(executor.map(decode_image, items)):
+                cache[idx] = image
+
+        cache.flush()
+
+        # Important on Windows: release the mapping before renaming
+        del cache
+        cache = None
+
+        os.replace(temp_path, cache_path)
+
+    except Exception:
+        if cache is not None:
+            del cache
+
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+
+        raise
+
+    # Return a read-only mapping
+    return np.memmap(
+        cache_path,
+        dtype=np.uint8,
+        mode="r",
+        shape=shape
+    )
 
 
 def _worker_init(_):
@@ -137,39 +219,68 @@ def _worker_init(_):
     cv2.setNumThreads(0)
 
 
-def make_loaders(cfg, device="cpu", gpu_preprocess=False, which=("train", "val", "test")):
-    """Build DataLoaders for the requested splits.
 
-    gpu_preprocess=True: workers only decode/resize and return uint8; the
-    training loop preprocesses the batch on the GPU (assignment A5).
-    """
+def make_loaders(cfg, device="cpu", gpu_preprocess=False,
+                 which=("train", "val", "test")):
+    """Build DataLoaders for the requested splits."""
     items = find_images(cfg["data"]["root"])
+
     if not items:
         raise FileNotFoundError(
-            f"No images found under {cfg['data']['root']}/<class>/...  "
-            "Run scripts/prepare_fdr26.py or point data.root at the dataset.")
+            f"No images found under {cfg['data']['root']}/<class>/..."
+        )
+
     splits = split_by_patient(
-        items, cfg["data"]["train_frac"], cfg["data"]["val_frac"],
-        cfg["data"].get("split_seed", cfg["seed"]))
+        items,
+        cfg["data"]["train_frac"],
+        cfg["data"]["val_frac"],
+        cfg["data"].get("split_seed", cfg["seed"])
+    )
+
     nw = cfg["data"]["num_workers"]
     augment = bool(cfg["preprocess"].get("augment", False))
     loaders = {}
+
     for k in which:
-        # augmentation is for the training split only
-        tf = None if gpu_preprocess else get_preprocess_transform(cfg, augment and k == "train")
-        # TODO(A3.3): if cfg["data"].get("cache_dir") is set, call build_cache for
-        #             this split and pass the result to DRDataset(cache=...).
-        ds = DRDataset(splits[k], cfg["data"]["image_size"], transform=tf,
-                       raw_uint8=gpu_preprocess)
-        # TODO(A5.1): add the DataLoader options that feed a GPU efficiently:
-        #   pin_memory (only when device == "cuda"), persistent_workers (when nw > 0),
-        #   prefetch_factor (cfg["data"].get("prefetch_factor", 2), only valid when nw > 0),
-        #   worker_init_fn=_worker_init (when nw > 0).
-        loaders[k] = DataLoader(
-            ds,
-            batch_size=cfg["data"]["batch_size"],
-            shuffle=(k == "train"),
-            num_workers=nw,
-            drop_last=(k == "train"),
+        tf = None if gpu_preprocess else get_preprocess_transform(
+            cfg, augment and k == "train"
         )
+
+        cache = None
+        cache_dir = cfg["data"].get("cache_dir")
+
+        if cache_dir:
+            cache = build_cache(
+                splits[k],
+                cfg["data"]["image_size"],
+                os.path.join(cache_dir, k),
+                workers=nw if nw > 0 else 1,
+            )
+
+        ds = DRDataset(
+            splits[k],
+            cfg["data"]["image_size"],
+            transform=tf,
+            raw_uint8=gpu_preprocess,
+            cache=cache,
+        )
+
+        loader_kwargs = {
+            "batch_size": cfg["data"]["batch_size"],
+            "shuffle": k == "train",
+            "num_workers": nw,
+            "drop_last": k == "train",
+            "pin_memory": device == "cuda",
+        }
+
+        if nw > 0:
+            loader_kwargs.update({
+                "persistent_workers": True,
+                "prefetch_factor": cfg["data"].get("prefetch_factor", 2),
+                "worker_init_fn": _worker_init,
+            })
+
+        # Important: create each loader INSIDE the loop.
+        loaders[k] = DataLoader(ds, **loader_kwargs)
+
     return loaders, splits
