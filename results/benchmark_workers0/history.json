@@ -1,0 +1,93 @@
+{
+  "run": "benchmark_workers0",
+  "config": "configs/optimized.yaml",
+  "cfg": {
+    "seed": 42,
+    "data": {
+      "root": "data/dr_dataset",
+      "image_size": [
+        224,
+        224
+      ],
+      "num_classes": 5,
+      "train_frac": 0.7,
+      "val_frac": 0.15,
+      "batch_size": 32,
+      "num_workers": 0,
+      "cache_dir": "data/cache",
+      "prefetch_gpu": true
+    },
+    "preprocess": {
+      "clahe": true,
+      "circular_crop": true,
+      "normalize": true,
+      "gamma": 1.0,
+      "gpu": true,
+      "augment": true
+    },
+    "train": {
+      "model": "reference_cnn",
+      "epochs": 3,
+      "lr": 0.001,
+      "amp": true,
+      "channels_last": false,
+      "compile": false,
+      "weight_decay": 0.0,
+      "label_smoothing": 0.0
+    }
+  },
+  "device": "cuda",
+  "gpu_preprocess": true,
+  "augment": true,
+  "splits": {
+    "train": 2116,
+    "val": 425,
+    "test": 458
+  },
+  "setup_time_s": 1.0977086999992025,
+  "wall_time_s": 11.889500299999781,
+  "cold_epoch_s": 3.998333100002128,
+  "steady_epoch_s": 3.386328950000461,
+  "best_val_acc": 0.32,
+  "history": [
+    {
+      "epoch": 0,
+      "train_loss": 1.5981668414491597,
+      "train_acc": 0.234375,
+      "val_loss": 1.5564194623161764,
+      "val_acc": 0.2447058823529412,
+      "val_f1": 0.14868955314159393,
+      "train_time_s": 3.5952269000008528,
+      "val_time_s": 0.4031062000012753,
+      "train_imgs_per_s": 587.4455378600719,
+      "val_imgs_per_s": 1054.3127344572113,
+      "gpu_peak_mem_mb": 1705.5966796875
+    },
+    {
+      "epoch": 1,
+      "train_loss": 1.5455962672378079,
+      "train_acc": 0.27178030303030304,
+      "val_loss": 1.5170180376838236,
+      "val_acc": 0.2823529411764706,
+      "val_f1": 0.2338523417711258,
+      "train_time_s": 3.0045131999995647,
+      "val_time_s": 0.3895273000016459,
+      "train_imgs_per_s": 702.9424933131617,
+      "val_imgs_per_s": 1091.0660177045465,
+      "gpu_peak_mem_mb": 1705.5966796875
+    },
+    {
+      "epoch": 2,
+      "train_loss": 1.521969072746508,
+      "train_acc": 0.2930871212121212,
+      "val_loss": 1.5083857996323529,
+      "val_acc": 0.32,
+      "val_f1": 0.2864687144756317,
+      "train_time_s": 2.9971260000002076,
+      "val_time_s": 0.3814913999995042,
+      "train_imgs_per_s": 704.6750787253701,
+      "val_imgs_per_s": 1114.04870463804,
+      "gpu_peak_mem_mb": 1705.5966796875
+    }
+  ]
+}

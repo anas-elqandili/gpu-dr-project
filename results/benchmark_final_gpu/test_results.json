@@ -1,0 +1,47 @@
+{
+  "checkpoint": "checkpoints\\benchmark_final_gpu\\best.pt",
+  "checkpoint_epoch": 7,
+  "best_val_acc": 0.3788235294117647,
+  "test_loss": 1.4444426152383396,
+  "test_accuracy": 0.3471615720524017,
+  "macro_precision": 0.3336268663406372,
+  "macro_recall": 0.35939860343933105,
+  "macro_f1": 0.3123730719089508,
+  "confusion_matrix": [
+    [
+      47,
+      11,
+      2,
+      9,
+      9
+    ],
+    [
+      29,
+      41,
+      4,
+      11,
+      23
+    ],
+    [
+      29,
+      11,
+      3,
+      22,
+      24
+    ],
+    [
+      28,
+      15,
+      2,
+      21,
+      35
+    ],
+    [
+      9,
+      16,
+      0,
+      10,
+      47
+    ]
+  ]
+}

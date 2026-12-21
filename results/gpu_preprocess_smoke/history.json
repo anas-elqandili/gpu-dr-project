@@ -1,0 +1,64 @@
+{
+  "run": "gpu_preprocess_smoke",
+  "config": "configs/optimized.yaml",
+  "cfg": {
+    "seed": 42,
+    "data": {
+      "root": "data/dr_dataset",
+      "image_size": [
+        224,
+        224
+      ],
+      "num_classes": 5,
+      "train_frac": 0.7,
+      "val_frac": 0.15,
+      "batch_size": 32,
+      "num_workers": 2,
+      "cache_dir": "data/cache"
+    },
+    "preprocess": {
+      "clahe": true,
+      "circular_crop": true,
+      "normalize": true,
+      "gamma": 1.0,
+      "gpu": true,
+      "augment": true
+    },
+    "train": {
+      "model": "reference_cnn",
+      "epochs": 1,
+      "lr": 0.001,
+      "compile": false,
+      "weight_decay": 0.0,
+      "label_smoothing": 0.0
+    }
+  },
+  "device": "cuda",
+  "gpu_preprocess": true,
+  "augment": true,
+  "splits": {
+    "train": 2116,
+    "val": 425,
+    "test": 458
+  },
+  "setup_time_s": 0.9291339999999764,
+  "wall_time_s": 11.530771299998378,
+  "cold_epoch_s": 10.591435899999851,
+  "steady_epoch_s": 10.591435899999851,
+  "best_val_acc": 0.2447058823529412,
+  "history": [
+    {
+      "epoch": 0,
+      "train_loss": 1.594756386496804,
+      "train_acc": 0.2334280303030303,
+      "val_loss": 1.5588038545496323,
+      "val_acc": 0.2447058823529412,
+      "val_f1": 0.13832278549671173,
+      "train_time_s": 7.391600400000243,
+      "val_time_s": 3.199835499999608,
+      "train_imgs_per_s": 285.7297318182853,
+      "val_imgs_per_s": 132.81932774358307,
+      "gpu_peak_mem_mb": 1695.720703125
+    }
+  ]
+}

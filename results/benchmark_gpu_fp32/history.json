@@ -1,0 +1,94 @@
+{
+  "run": "benchmark_gpu_fp32",
+  "config": "configs/optimized.yaml",
+  "cfg": {
+    "seed": 42,
+    "data": {
+      "root": "data/dr_dataset",
+      "image_size": [
+        224,
+        224
+      ],
+      "num_classes": 5,
+      "train_frac": 0.7,
+      "val_frac": 0.15,
+      "batch_size": 32,
+      "num_workers": 2,
+      "cache_dir": "data/cache",
+      "prefetch_gpu": false,
+      "prefetch_factor": 2
+    },
+    "preprocess": {
+      "clahe": true,
+      "circular_crop": true,
+      "normalize": true,
+      "gamma": 1.0,
+      "gpu": true,
+      "augment": true
+    },
+    "train": {
+      "model": "reference_cnn",
+      "epochs": 3,
+      "lr": 0.001,
+      "amp": false,
+      "channels_last": false,
+      "compile": false,
+      "weight_decay": 0.0,
+      "label_smoothing": 0.0
+    }
+  },
+  "device": "cuda",
+  "gpu_preprocess": true,
+  "augment": true,
+  "splits": {
+    "train": 2116,
+    "val": 425,
+    "test": 458
+  },
+  "setup_time_s": 0.9393372000013187,
+  "wall_time_s": 19.70459590000064,
+  "cold_epoch_s": 10.23002219999944,
+  "steady_epoch_s": 4.262038449999636,
+  "best_val_acc": 0.3388235294117647,
+  "history": [
+    {
+      "epoch": 0,
+      "train_loss": 1.594725868918679,
+      "train_acc": 0.2324810606060606,
+      "val_loss": 1.5601589786305148,
+      "val_acc": 0.24235294117647058,
+      "val_f1": 0.13754886388778687,
+      "train_time_s": 7.110709299999144,
+      "val_time_s": 3.1193129000002955,
+      "train_imgs_per_s": 297.0167828405324,
+      "val_imgs_per_s": 136.24795383623098,
+      "gpu_peak_mem_mb": 1695.720703125
+    },
+    {
+      "epoch": 1,
+      "train_loss": 1.5465181524103337,
+      "train_acc": 0.2779356060606061,
+      "val_loss": 1.5271665326286765,
+      "val_acc": 0.3388235294117647,
+      "val_f1": 0.2874529957771301,
+      "train_time_s": 3.8128976999996667,
+      "val_time_s": 0.4439744999999675,
+      "train_imgs_per_s": 553.909432188591,
+      "val_imgs_per_s": 957.2621851030433,
+      "gpu_peak_mem_mb": 1695.720703125
+    },
+    {
+      "epoch": 2,
+      "train_loss": 1.5149539600719104,
+      "train_acc": 0.3058712121212121,
+      "val_loss": 1.5116982134650736,
+      "val_acc": 0.3270588235294118,
+      "val_f1": 0.2823139429092407,
+      "train_time_s": 3.8199807000000874,
+      "val_time_s": 0.44722399999955087,
+      "train_imgs_per_s": 552.8823745104136,
+      "val_imgs_per_s": 950.3067813901464,
+      "gpu_peak_mem_mb": 1695.720703125
+    }
+  ]
+}
