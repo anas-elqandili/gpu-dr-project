@@ -1,0 +1,97 @@
+{
+  "run": "exp_resnet18_cache_1ep",
+  "config": "configs\\exp_resnet18_cache.yaml",
+  "checkpoint": "checkpoints\\exp_resnet18_cache_1ep\\best.pt",
+  "device": "cpu",
+  "checkpoint_epoch": 0,
+  "val_acc": 0.5035294117647059,
+  "n_test": 458,
+  "accuracy": 0.5436681222707423,
+  "macro_precision": 0.5555325862256555,
+  "macro_recall": 0.5427373869555234,
+  "macro_f1": 0.5350269148608474,
+  "per_class": {
+    "0": {
+      "precision": 0.5357142857142857,
+      "recall": 0.38461538461538464,
+      "f1-score": 0.44776119402985076,
+      "support": 78.0
+    },
+    "1": {
+      "precision": 0.6043956043956044,
+      "recall": 0.5092592592592593,
+      "f1-score": 0.5527638190954773,
+      "support": 108.0
+    },
+    "2": {
+      "precision": 0.5357142857142857,
+      "recall": 0.33707865168539325,
+      "f1-score": 0.41379310344827586,
+      "support": 89.0
+    },
+    "3": {
+      "precision": 0.42857142857142855,
+      "recall": 0.6534653465346535,
+      "f1-score": 0.5176470588235295,
+      "support": 101.0
+    },
+    "4": {
+      "precision": 0.6732673267326733,
+      "recall": 0.8292682926829268,
+      "f1-score": 0.7431693989071039,
+      "support": 82.0
+    },
+    "accuracy": 0.5436681222707423,
+    "macro avg": {
+      "precision": 0.5555325862256555,
+      "recall": 0.5427373869555234,
+      "f1-score": 0.5350269148608474,
+      "support": 458.0
+    },
+    "weighted avg": {
+      "precision": 0.5529097075694421,
+      "recall": 0.5436681222707423,
+      "f1-score": 0.5342220424783743,
+      "support": 458.0
+    }
+  },
+  "confusion_matrix": [
+    [
+      30,
+      19,
+      7,
+      21,
+      1
+    ],
+    [
+      18,
+      55,
+      16,
+      17,
+      2
+    ],
+    [
+      6,
+      15,
+      30,
+      36,
+      2
+    ],
+    [
+      2,
+      2,
+      3,
+      66,
+      28
+    ],
+    [
+      0,
+      0,
+      0,
+      14,
+      68
+    ]
+  ],
+  "inference_time_s": 27.94478189997608,
+  "inference_imgs_per_s": 16.38946410959078
+}

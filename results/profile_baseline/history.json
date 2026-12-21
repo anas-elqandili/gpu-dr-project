@@ -1,0 +1,61 @@
+{
+  "run": "profile_baseline",
+  "config": "results/_profile_cfg.yaml",
+  "cfg": {
+    "data": {
+      "batch_size": 32,
+      "image_size": [
+        224,
+        224
+      ],
+      "num_classes": 5,
+      "num_workers": 0,
+      "root": "data/dr_dataset",
+      "train_frac": 0.7,
+      "val_frac": 0.15
+    },
+    "preprocess": {
+      "circular_crop": true,
+      "clahe": true,
+      "gamma": 1.0,
+      "normalize": true
+    },
+    "seed": 42,
+    "train": {
+      "amp": false,
+      "epochs": 1,
+      "label_smoothing": 0.0,
+      "lr": 0.001,
+      "model": "reference_cnn",
+      "weight_decay": 0.0
+    }
+  },
+  "device": "cpu",
+  "gpu_preprocess": false,
+  "augment": false,
+  "splits": {
+    "train": 2116,
+    "val": 425,
+    "test": 458
+  },
+  "setup_time_s": 1.8345187999948394,
+  "wall_time_s": 160.03124149999348,
+  "cold_epoch_s": 158.18693549997988,
+  "steady_epoch_s": 158.18693549997988,
+  "best_val_acc": 0.3129411764705882,
+  "history": [
+    {
+      "epoch": 0,
+      "train_loss": 1.5900881218187737,
+      "train_acc": 0.22821969696969696,
+      "val_loss": 1.544754566865809,
+      "val_acc": 0.3129411764705882,
+      "val_f1": 0.2243870049715042,
+      "train_time_s": 136.575603699981,
+      "val_time_s": 21.61133179999888,
+      "train_imgs_per_s": 15.463962397263002,
+      "val_imgs_per_s": 19.665608946877676,
+      "gpu_peak_mem_mb": null
+    }
+  ]
+}

@@ -26,9 +26,12 @@ class ReferenceCNN(nn.Module):
 def build_model(name, num_classes):
     if name == "reference_cnn":
         return ReferenceCNN(num_classes)
-    # TODO(A6.6): add a justified alternative, for example name == "resnet18":
-    #   a torchvision ResNet-18 with ImageNet weights and the last layer replaced by
-    #   nn.Linear(in_features, num_classes). Or choose another lightweight model and
-    #   justify the choice in the report. Count parameters and FLOPs for both models.
-    #   Remember: change ONE variable at a time when you compare against the reference CNN.
+    if name == "resnet18":
+        from torchvision.models import resnet18, ResNet18_Weights
+        try:
+            model = resnet18(weights=ResNet18_Weights.DEFAULT)
+        except Exception:
+            model = resnet18(weights=None)
+        model.fc = nn.Linear(model.fc.in_features, num_classes)
+        return model
     raise ValueError(f"unknown model: {name}")

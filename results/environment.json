@@ -1,0 +1,18 @@
+{
+  "os": "Windows-11-10.0.26300-SP0",
+  "cpu": "AMD Ryzen 5 PRO 5650U with Radeon Graphics",
+  "cpu_physical_cores": 6,
+  "cpu_logical_threads": 12,
+  "ram_gb": 16,
+  "gpu": null,
+  "python": "3.14.5",
+  "torch": "2.15.0+cpu",
+  "cuda": null,
+  "cudnn": null,
+  "torchvision": "0.29.2+cpu",
+  "numpy": "2.5.5",
+  "opencv": "5.1.0",
+  "scikit_learn": "1.10.0",
+  "pillow": "13.0.0",
+  "torch_cpu_threads": 6
+}

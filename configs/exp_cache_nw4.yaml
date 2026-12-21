@@ -1,0 +1,24 @@
+seed: 42
+data:
+  root: data/dr_dataset
+  image_size:
+  - 224
+  - 224
+  num_classes: 5
+  train_frac: 0.7
+  val_frac: 0.15
+  batch_size: 32
+  num_workers: 4
+  cache_dir: data/cache
+preprocess:
+  clahe: true
+  circular_crop: true
+  normalize: true
+  gamma: 1.0
+train:
+  model: reference_cnn
+  epochs: 5
+  lr: 0.001
+  amp: false
+  weight_decay: 0.0
+  label_smoothing: 0.0

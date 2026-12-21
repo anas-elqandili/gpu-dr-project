@@ -10,9 +10,7 @@ def set_seed(seed: int):
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
-    # TODO(A1.5): torch.backends.cudnn.benchmark = True picks the fastest conv
-    #             algorithm but makes runs less reproducible. Decide what you want
-    #             for the baseline and for the benchmarks, and justify it in the report.
+        torch.backends.cudnn.benchmark = False
 
 
 class GpuTimer:
@@ -29,10 +27,14 @@ class GpuTimer:
         self.elapsed = 0.0
 
     def __enter__(self):
+        if self.device.type == "cuda":
+            torch.cuda.synchronize(self.device)
         self._t0 = time.perf_counter()
         return self
 
     def __exit__(self, *exc):
+        if self.device.type == "cuda":
+            torch.cuda.synchronize(self.device)
         self.elapsed = time.perf_counter() - self._t0
         return False
 

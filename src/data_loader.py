@@ -2,7 +2,8 @@
 
 The CPU reference below works as is. Assignments A3 and A5 extend it.
 """
-import os, random
+import hashlib, os, random, tempfile
+from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from PIL import Image
 import torch
@@ -69,8 +70,8 @@ class DRDataset(Dataset):
 
     def load(self, idx):
         """Decode + resize only (the 'loading' stage). Returns HWC uint8."""
-        # TODO(A3.2): if self.cache is not None, return the cached uint8 image
-        #             (np.asarray(self.cache[idx])) instead of decoding from disk.
+        if self.cache is not None:
+            return np.asarray(self.cache[idx], dtype=np.uint8)
         path, _ = self.items[idx]
         with Image.open(path) as im:
             im = im.convert("RGB").resize(self.image_size, Image.Resampling.BILINEAR)
@@ -128,7 +129,37 @@ def build_cache(items, image_size, cache_dir, workers=8):
       - fill the array with a thread pool (PIL releases the GIL while decoding)
     Test: tests/test_data_pipeline.py::test_cache_matches_direct_decode
     """
-    raise NotImplementedError("TODO(A3.1): build_cache")
+    W, H = int(image_size[0]), int(image_size[1])
+    os.makedirs(cache_dir, exist_ok=True)
+    h = hashlib.md5()
+    for path, label in items:
+        h.update(str(path).encode("utf-8"))
+        h.update(b"\0")
+        h.update(str(label).encode("utf-8"))
+        h.update(b"\n")
+    h.update(f"{W}x{H}".encode("utf-8"))
+    final_path = os.path.join(cache_dir, f"cache_{W}x{H}_{h.hexdigest()}.mmap")
+    shape = (len(items), H, W, 3)
+    if not os.path.exists(final_path):
+        fd, tmp_path = tempfile.mkstemp(dir=cache_dir, suffix=".tmp")
+        os.close(fd)
+        try:
+            arr = np.memmap(tmp_path, dtype=np.uint8, mode="w+", shape=shape)
+            def _decode_one(idx_path):
+                idx, img_path = idx_path
+                with Image.open(img_path) as im:
+                    im = im.convert("RGB").resize((W, H), Image.Resampling.BILINEAR)
+                    arr[idx] = np.asarray(im, dtype=np.uint8)
+            with ThreadPoolExecutor(max_workers=max(1, int(workers))) as ex:
+                list(ex.map(_decode_one, enumerate(path for path, _ in items)))
+            arr.flush()
+            del arr
+            os.replace(tmp_path, final_path)
+        except Exception:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+            raise
+    return np.memmap(final_path, dtype=np.uint8, mode="r", shape=shape)
 
 
 def _worker_init(_):
@@ -157,19 +188,27 @@ def make_loaders(cfg, device="cpu", gpu_preprocess=False, which=("train", "val",
     for k in which:
         # augmentation is for the training split only
         tf = None if gpu_preprocess else get_preprocess_transform(cfg, augment and k == "train")
-        # TODO(A3.3): if cfg["data"].get("cache_dir") is set, call build_cache for
-        #             this split and pass the result to DRDataset(cache=...).
+        cache_dir = cfg["data"].get("cache_dir")
+        split_cache = None
+        if cache_dir:
+            split_cache = build_cache(
+                splits[k],
+                cfg["data"]["image_size"],
+                os.path.join(str(cache_dir), k),
+                workers=cfg["data"].get("cache_workers", nw if nw > 0 else 8),
+            )
         ds = DRDataset(splits[k], cfg["data"]["image_size"], transform=tf,
-                       raw_uint8=gpu_preprocess)
-        # TODO(A5.1): add the DataLoader options that feed a GPU efficiently:
-        #   pin_memory (only when device == "cuda"), persistent_workers (when nw > 0),
-        #   prefetch_factor (cfg["data"].get("prefetch_factor", 2), only valid when nw > 0),
-        #   worker_init_fn=_worker_init (when nw > 0).
-        loaders[k] = DataLoader(
-            ds,
+                       raw_uint8=gpu_preprocess, cache=split_cache)
+        dl_kwargs = dict(
             batch_size=cfg["data"]["batch_size"],
             shuffle=(k == "train"),
             num_workers=nw,
             drop_last=(k == "train"),
+            pin_memory=(device == "cuda"),
         )
+        if nw > 0:
+            dl_kwargs["persistent_workers"] = True
+            dl_kwargs["prefetch_factor"] = cfg["data"].get("prefetch_factor", 2)
+            dl_kwargs["worker_init_fn"] = _worker_init
+        loaders[k] = DataLoader(ds, **dl_kwargs)
     return loaders, splits

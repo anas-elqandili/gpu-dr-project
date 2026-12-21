@@ -1,0 +1,25 @@
+{
+  "total_s": 160.0333318,
+  "stages_s": {
+    "loading (decode+resize)": 88.77653620000001,
+    "preprocessing (total)": 6.019225100000001,
+    "  clahe": 3.0709511000000003,
+    "  circular_crop": 1.4274802000000002,
+    "  normalize": 1.4009466000000002,
+    "forward": 25.6774984,
+    "backward": 34.4718808,
+    "optimizer_step": 0.1875803,
+    "other": 4.900610999999998
+  },
+  "fractions": {
+    "loading (decode+resize)": 0.5547377861941134,
+    "preprocessing (total)": 0.037612321335173254,
+    "  clahe": 0.019189446757491055,
+    "  circular_crop": 0.00891989302443555,
+    "  normalize": 0.008754092564609094,
+    "forward": 0.16045093925864262,
+    "backward": 0.21540438115155205,
+    "optimizer_step": 0.0011721326919221212,
+    "other": 0.03062243936859657
+  }
+}

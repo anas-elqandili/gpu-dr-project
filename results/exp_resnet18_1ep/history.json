@@ -1,0 +1,61 @@
+{
+  "run": "exp_resnet18_1ep",
+  "config": "configs\\exp_resnet18.yaml",
+  "cfg": {
+    "seed": 42,
+    "data": {
+      "root": "data/dr_dataset",
+      "image_size": [
+        224,
+        224
+      ],
+      "num_classes": 5,
+      "train_frac": 0.7,
+      "val_frac": 0.15,
+      "batch_size": 32,
+      "num_workers": 2
+    },
+    "preprocess": {
+      "clahe": true,
+      "circular_crop": true,
+      "normalize": true,
+      "gamma": 1.0
+    },
+    "train": {
+      "model": "resnet18",
+      "epochs": 1,
+      "lr": 0.001,
+      "amp": false,
+      "weight_decay": 0.0,
+      "label_smoothing": 0.0
+    }
+  },
+  "device": "cpu",
+  "gpu_preprocess": false,
+  "augment": false,
+  "splits": {
+    "train": 2116,
+    "val": 425,
+    "test": 458
+  },
+  "setup_time_s": 50.763595800002804,
+  "wall_time_s": 206.8591185999976,
+  "cold_epoch_s": 156.04821979996632,
+  "steady_epoch_s": 156.04821979996632,
+  "best_val_acc": 0.5035294117647059,
+  "history": [
+    {
+      "epoch": 0,
+      "train_loss": 1.3137841658158735,
+      "train_acc": 0.4133522727272727,
+      "val_loss": 1.1755293543198528,
+      "val_acc": 0.5035294117647059,
+      "val_f1": 0.49011534452438354,
+      "train_time_s": 140.47557329997653,
+      "val_time_s": 15.572646499989787,
+      "train_imgs_per_s": 15.034642325252948,
+      "val_imgs_per_s": 27.291443365151757,
+      "gpu_peak_mem_mb": null
+    }
+  ]
+}

@@ -29,18 +29,23 @@ def main(cfg_path, run=None, device_str="cpu", gpu_preprocess=None, checkpoint=N
     if ckpt["cfg"]["train"]["model"] != cfg["train"]["model"]:
         raise ValueError(f"checkpoint model {ckpt['cfg']['train']['model']} != "
                          f"config model {cfg['train']['model']}")
+    channels_last = bool(cfg["train"].get("channels_last", False))
+    use_amp = bool(cfg["train"].get("amp", False)) and device.type == "cuda"
+
     model = build_model(cfg["train"]["model"], cfg["data"]["num_classes"]).to(device)
+    if channels_last:
+        model = model.to(memory_format=torch.channels_last)
     model.load_state_dict(ckpt["model"])
     model.eval()
 
     ys, ps = [], []
-    # TODO(A6.4): evaluate with the same precision and memory format as training
-    #             (torch.autocast, channels_last) and use `pre` when GPU preprocessing is on.
-    #             Explain in the report why inference time and training time must not be mixed up.
     with torch.no_grad(), GpuTimer(device) as t:
         for x, y in loaders["test"]:
             x = pre(x) if pre is not None else x.to(device)
-            logits = model(x)
+            if channels_last and x.ndim == 4:
+                x = x.to(memory_format=torch.channels_last)
+            with torch.autocast(device_type=device.type, enabled=use_amp):
+                logits = model(x)
             ys.extend(y.tolist())
             ps.extend(logits.argmax(1).cpu().tolist())
     labels = list(range(cfg["data"]["num_classes"]))

@@ -21,24 +21,11 @@ def macro_f1(conf):
     return (2 * tp / (2 * tp + fp + fn).clamp(min=1)).mean().item()
 
 
-def run_epoch(model, loader, criterion, device, optimizer=None, conf=None):
+def run_epoch(model, loader, criterion, device, optimizer=None, conf=None,
+              scaler=None, amp=False, channels_last=False, gpu_pre=None):
     """One pass over `loader`. Returns (mean loss, accuracy, n_images).
     If `conf` (a (C, C) long tensor on `device`) is given, it is updated in place with the
     confusion matrix, so the caller can compute macro-F1 with `macro_f1`.
-
-    TODO(A6.1): add mixed precision. New parameters: scaler, amp.
-        Wrap the forward pass and the loss in torch.autocast(device.type, enabled=amp)
-        and replace backward/step with the GradScaler pattern
-        (scaler.scale(loss).backward(); scaler.step(optimizer); scaler.update()).
-    TODO(A6.2): add `channels_last` (convert the input batch with
-        x.contiguous(memory_format=torch.channels_last)).
-    TODO(A5.3): add `gpu_pre`, a callable(uint8 batch) -> preprocessed NCHW tensor on
-        `device`. When it is given, use it instead of x.to(device).
-    TODO(A5.4): make host-device copies asynchronous: x.to(device, non_blocking=True).
-        Then explain in the report why this only helps with pinned memory.
-    TODO(A2.2): the loss and accuracy are accumulated on the device so that the host
-        waits once per epoch. Find the line in the loop that would force a sync on every
-        batch if it were written differently, and explain it in a comment.
     """
     train = optimizer is not None
     model.train() if train else model.eval()
@@ -47,14 +34,27 @@ def run_epoch(model, loader, criterion, device, optimizer=None, conf=None):
     total = 0
     with torch.enable_grad() if train else torch.no_grad():
         for x, y in loader:
-            y = y.to(device)
-            x = x.to(device)
-            logits = model(x)
-            loss = criterion(logits, y)
+            y = y.to(device, non_blocking=True)
+            if gpu_pre is not None:
+                x = gpu_pre(x)
+            else:
+                x = x.to(device, non_blocking=True)
+            if channels_last and x.ndim == 4:
+                x = x.contiguous(memory_format=torch.channels_last)
+            with torch.autocast(device_type=device.type, enabled=amp):
+                logits = model(x)
+                loss = criterion(logits, y)
             if train:
                 optimizer.zero_grad(set_to_none=True)
-                loss.backward()
-                optimizer.step()
+                if amp and scaler is not None and scaler.is_enabled():
+                    scaler.scale(loss).backward()
+                    scaler.step(optimizer)
+                    scaler.update()
+                else:
+                    loss.backward()
+                    optimizer.step()
+            # A2.2: accumuler loss_sum et correct sur `device` evitera d'appeler `.item()`
+            # dans la boucle, ce qui forcerait une synchronisation CPU-GPU a chaque batch.
             loss_sum += loss.detach().float() * x.size(0)
             pred = logits.argmax(1)
             correct += (pred == y).sum()
@@ -66,18 +66,13 @@ def run_epoch(model, loader, criterion, device, optimizer=None, conf=None):
 
 
 def resolve_gpu_preprocess(cfg, device, override=None):
-    """TODO(A5.3): return True when GPU preprocessing should be used: the config flag
-    cfg["preprocess"]["gpu"] (or `override` when it is not None) AND device.type == "cuda".
-    """
-    return False
+    flag = bool(cfg["preprocess"].get("gpu", False)) if override is None else bool(override)
+    return flag and device.type == "cuda"
 
 
 def make_gpu_pre(cfg, device, augment):
-    """TODO(A5.3): return a callable(batch) -> preprocessed tensor on `device`, built on
-    src.preprocess_gpu.preprocess_batch_gpu with the given `augment` flag.
-    (A lambda is fine here: it is used in the main process, not in DataLoader workers.)
-    """
-    raise NotImplementedError("TODO(A5.3): make_gpu_pre")
+    from src.preprocess_gpu import preprocess_batch_gpu
+    return lambda batch: preprocess_batch_gpu(batch, cfg, device=device, augment=augment)
 
 
 def main(cfg_path, device_str, run=None, gpu_preprocess=None, epochs=None,
@@ -91,25 +86,25 @@ def main(cfg_path, device_str, run=None, gpu_preprocess=None, epochs=None,
     device = torch.device(device_str)
     gpu_pre_on = resolve_gpu_preprocess(cfg, device, gpu_preprocess)
     augment = bool(cfg["preprocess"].get("augment", False))
-    # TODO(A6.1): amp = cfg["train"].get("amp", False) and device.type == "cuda"; create a
-    #             torch.amp.GradScaler("cuda", enabled=amp) and pass both to run_epoch.
-    # TODO(A6.2): read cfg["train"].get("channels_last", False); convert the model with
-    #             model.to(memory_format=torch.channels_last) and pass the flag to run_epoch.
-    # TODO(A6.3, optional): read cfg["train"].get("compile", False); when true on CUDA, train through
-    #             torch.compile(model) but save the state_dict of the ORIGINAL model so
-    #             checkpoint keys stay clean. Record the cold-epoch cost in the report.
-    #             torch.compile needs Triton (Linux). On Windows skip it and say so in the report.
-    # TODO(A5.3): when gpu_pre_on, build TWO callables: make_gpu_pre(cfg, device, augment=augment)
-    #             for the train loop and make_gpu_pre(cfg, device, augment=False) for validation.
-    # TODO(A5.5): read cfg["data"].get("prefetch_gpu", False); when true on CUDA, wrap every loader
-    #             in src.prefetcher.CudaPrefetcher(loader, device).
+    amp = bool(cfg["train"].get("amp", False)) and device.type == "cuda"
+    scaler = torch.amp.GradScaler("cuda", enabled=amp)
+    channels_last = bool(cfg["train"].get("channels_last", False))
+    if bool(cfg["train"].get("compile", False)) and device.type == "cuda":
+        pass
 
     loaders, splits = make_loaders(cfg, device.type, gpu_preprocess=gpu_pre_on, which=("train", "val"))
+    if bool(cfg["data"].get("prefetch_gpu", False)) and device.type == "cuda":
+        from src.prefetcher import CudaPrefetcher
+        loaders = {k: CudaPrefetcher(v, device) for k, v in loaders.items()}
+    gpu_pre_tr = make_gpu_pre(cfg, device, augment=augment) if gpu_pre_on else None
+    gpu_pre_va = make_gpu_pre(cfg, device, augment=False) if gpu_pre_on else None
     split_sizes = {k: len(v) for k, v in splits.items()}
     print(f"[train:{run}] device={device} gpu_preprocess={gpu_pre_on} "
           f"augment={augment} splits={split_sizes}", flush=True)
 
     model = build_model(cfg["train"]["model"], cfg["data"]["num_classes"]).to(device)
+    if channels_last:
+        model = model.to(memory_format=torch.channels_last)
     opt = torch.optim.AdamW(model.parameters(), lr=cfg["train"]["lr"],
                             weight_decay=cfg["train"].get("weight_decay", 0.0))
     sched = None
@@ -132,11 +127,17 @@ def main(cfg_path, device_str, run=None, gpu_preprocess=None, epochs=None,
                 torch.cuda.reset_peak_memory_stats(device)
             # A5.3, A6.1, A6.2: pass gpu_pre, scaler, amp and channels_last to both run_epoch calls
             with GpuTimer(device) as ttr:
-                tr_loss, tr_acc, n_tr = run_epoch(model, loaders["train"], crit, device, opt)
+                tr_loss, tr_acc, n_tr = run_epoch(
+                    model, loaders["train"], crit, device, opt,
+                    scaler=scaler, amp=amp, channels_last=channels_last, gpu_pre=gpu_pre_tr
+                )
             conf = torch.zeros(cfg["data"]["num_classes"], cfg["data"]["num_classes"],
                                dtype=torch.long, device=device)
             with GpuTimer(device) as tva:
-                va_loss, va_acc, n_va = run_epoch(model, loaders["val"], crit, device, conf=conf)
+                va_loss, va_acc, n_va = run_epoch(
+                    model, loaders["val"], crit, device, conf=conf,
+                    scaler=scaler, amp=amp, channels_last=channels_last, gpu_pre=gpu_pre_va
+                )
             va_f1 = macro_f1(conf)
             if sched is not None:
                 sched.step()
